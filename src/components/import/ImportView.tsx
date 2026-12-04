@@ -1,11 +1,27 @@
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { importQueue, isProcessing, useFileImport } from '@/hooks/use-file-import';
+import { buildSampleStatementFiles } from '@/lib/sample-data';
+
+const SUPPORTED_BANKS = [
+  'HDFC Bank',
+  'ICICI Bank',
+  'SBI & SBI Card',
+  'Kotak Mahindra',
+  'Axis Bank & Card',
+  'Bank of Baroda',
+  'Federal Bank',
+  'IDFC FIRST',
+  'IndusInd',
+  'Yes Bank',
+];
 
 export function FileDropZone() {
   const [isDragOver, setIsDragOver] = useState(false);
-  const { queueFiles } = useFileImport();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const { queueFiles, clearQueue } = useFileImport();
 
   const handleDragOver = (e: DragEvent) => {
     e.preventDefault();
@@ -20,38 +36,20 @@ export function FileDropZone() {
   const handleDrop = (e: DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    if (e.dataTransfer?.files) {
-      const files = Array.from(e.dataTransfer.files);
-      queueFiles(files);
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      queueFiles(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleFileInput = (e: any) => {
-    if (e.target.files) {
-      const files = Array.from(e.target.files) as File[];
-      queueFiles(files);
+    if (e.target.files && e.target.files.length > 0) {
+      queueFiles(Array.from(e.target.files) as File[]);
       e.target.value = '';
     }
   };
 
-  // Load sample demo statement so users can explore immediately
   const handleLoadSample = () => {
-    const sampleCsv = `Date,Description,Withdrawal,Deposit,Balance
-15/01/2024,SALARY CR / TECH CORP PVT LTD,,125000.00,145200.50
-16/01/2024,UPI/401612345678/SWIGGY/swiggy@icici,489.00,,144711.50
-17/01/2024,POS 458921 DMART SUPERMARKET MUMBAI,3450.00,,141261.50
-18/01/2024,UPI/401899887766/UBER INDIA/uber@axis,340.00,,140921.50
-20/01/2024,BILLDESK TATA POWER ELECTRICITY,2150.00,,138771.50
-22/01/2024,NETFLIX STREAMING SUBSCRIPTION,649.00,,138122.50
-25/01/2024,UPI/402511223344/BLINKIT GROCERY/blink@kotak,650.00,,137472.50
-28/01/2024,FASTAG RECHARGE IHMCL TOLL,1000.00,,136472.50
-30/01/2024,CRED CLUB CARD PAYMENT,24500.00,,111972.50
-31/01/2024,BANK CHARGES SMS ALERT FEE,17.70,,111954.80`;
-
-    const sampleFile = new File([sampleCsv], 'HDFC_Sample_Statement_Jan2024.csv', {
-      type: 'text/csv',
-    });
-    queueFiles([sampleFile]);
+    queueFiles(buildSampleStatementFiles());
   };
 
   return (
@@ -60,27 +58,30 @@ export function FileDropZone() {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-10 sm:p-14 text-center transition-all cursor-pointer ${
+        className={`relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-10 sm:p-14 text-center transition-all ${
           isDragOver
-            ? 'border-accent bg-accent/5 scale-[1.01]'
-            : 'border-border bg-card/50 hover:border-muted-foreground/30 hover:bg-card'
+            ? 'border-accent bg-accent/5 scale-[1.005]'
+            : 'border-border bg-card/50 hover:border-muted-foreground/40'
         }`}
       >
         <input
+          ref={fileInputRef}
           id="file-upload"
           type="file"
           multiple
-          accept=".pdf,.csv,.txt,.xls"
+          accept=".pdf,.csv,.tsv,.txt,.xls,.xlsx"
           onChange={handleFileInput}
-          className="absolute inset-0 h-full w-full opacity-0 cursor-pointer"
+          className="sr-only"
+          aria-label="Upload bank statements"
         />
 
-        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-secondary text-foreground mb-4 shadow-xs">
+        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted text-muted-foreground mb-4">
           <svg
-            className="h-7 w-7 text-accent"
+            className="h-7 w-7"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"
+            aria-hidden="true"
           >
             <path
               strokeLinecap="round"
@@ -92,89 +93,76 @@ export function FileDropZone() {
         </div>
 
         <h3 className="text-base font-semibold text-foreground">
-          Drop your bank or card statements here
+          Drop your bank or credit card statements here
         </h3>
-        <p className="mt-1.5 text-xs text-muted-foreground max-w-sm">
-          Supports PDF (including password-protected), CSV, TXT, and XLS formats from HDFC, ICICI,
-          SBI, Axis, Kotak, and more.
+        <p className="mt-1.5 text-xs text-muted-foreground max-w-md">
+          Supports encrypted or unencrypted PDF, XLS, XLSX, CSV, TSV, and fixed-width TXT files. Up
+          to 20 statements at once.
         </p>
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          <Button variant="primary" size="md">
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isProcessing.value}
+          >
             Choose Files
           </Button>
           <Button
             variant="outline"
             size="md"
-            onClick={(e: Event) => {
-              e.stopPropagation();
-              handleLoadSample();
-            }}
+            onClick={handleLoadSample}
+            disabled={isProcessing.value}
           >
             Load Sample Data
           </Button>
         </div>
 
-        <div className="mt-6 flex items-center space-x-2 text-[11px] text-muted-foreground">
-          <svg
-            className="h-3.5 w-3.5 text-accent"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
-            />
-          </svg>
-          <span>
-            Strictly client-side: Statements are parsed locally in this browser tab. Zero data
-            uploaded.
-          </span>
-        </div>
+        <p className="mt-5 text-[11px] text-muted-foreground">
+          Your statements never leave this browser tab. Passwords are held in memory only.
+        </p>
       </div>
 
-      {/* Queue & Progress */}
+      {/* Import Queue */}
       {importQueue.value.length > 0 && (
         <Card className="p-4 space-y-3">
-          <div className="flex items-center justify-between border-b border-border pb-2.5">
-            <h4 className="text-xs font-semibold text-foreground">
+          <div className="flex items-center justify-between border-b border-border pb-2">
+            <h4 className="text-xs font-semibold text-foreground uppercase tracking-wider">
               Import Queue ({importQueue.value.length})
             </h4>
-            {isProcessing.value && (
-              <span className="text-[11px] text-muted-foreground animate-pulse">
-                Processing statements...
-              </span>
+            {isProcessing.value ? (
+              <Badge variant="secondary" className="text-[10px]">
+                Processing...
+              </Badge>
+            ) : (
+              <button
+                type="button"
+                onClick={clearQueue}
+                className="text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              >
+                Clear
+              </button>
             )}
           </div>
           <div className="divide-y divide-border">
             {importQueue.value.map((item) => (
-              <div key={item.id} className="flex items-center justify-between py-2 text-xs">
-                <div className="flex items-center space-x-2 truncate max-w-md">
-                  <span className="font-mono text-muted-foreground">
-                    [{item.file.name.split('.').pop()?.toUpperCase()}]
-                  </span>
+              <div key={item.id} className="flex items-center justify-between gap-4 py-2 text-xs">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <Badge variant="outline" className="font-mono text-[10px] shrink-0">
+                    {item.file.name.split('.').pop()?.toUpperCase()}
+                  </Badge>
                   <span className="truncate text-foreground font-medium">{item.file.name}</span>
                 </div>
-                <div className="flex items-center space-x-2">
-                  {item.status === 'pending' && (
-                    <span className="text-muted-foreground">Pending</span>
-                  )}
-                  {item.status === 'extracting' && (
-                    <span className="text-accent animate-pulse">Extracting text...</span>
-                  )}
-                  {item.status === 'parsing' && (
-                    <span className="text-blue-500 animate-pulse">Analyzing rows...</span>
-                  )}
-                  {item.status === 'done' && (
-                    <span className="text-emerald-500 font-medium">Completed ✓</span>
-                  )}
+                <div className="shrink-0">
+                  {item.status === 'pending' && <Badge variant="secondary">Queued</Badge>}
+                  {item.status === 'extracting' && <Badge variant="secondary">Extracting...</Badge>}
+                  {item.status === 'parsing' && <Badge variant="secondary">Verifying...</Badge>}
+                  {item.status === 'done' && <Badge variant="success">Verified</Badge>}
                   {item.status === 'error' && (
-                    <span className="text-destructive font-medium" title={item.error}>
-                      Failed: {item.error}
-                    </span>
+                    <Badge variant="destructive" className="max-w-xs truncate">
+                      {item.error || 'Error'}
+                    </Badge>
                   )}
                 </div>
               </div>
@@ -188,77 +176,64 @@ export function FileDropZone() {
 
 export function ImportView() {
   return (
-    <div className="max-w-4xl mx-auto py-8 px-4 sm:px-6 space-y-8 animate-fade-in">
+    <div className="max-w-4xl mx-auto py-10 px-4 sm:px-6 space-y-8">
       <div className="text-center space-y-3">
+        <Badge variant="success" className="text-[11px]">
+          100% Private · Zero-Cloud · Runs Offline
+        </Badge>
         <h1 className="text-3xl font-bold tracking-tight text-foreground">
-          Analyze Bank Statements
+          Analyze Your Indian Bank Statements
         </h1>
-        <p className="text-sm text-muted-foreground max-w-xl mx-auto">
-          Get instantaneous verification, category breakdown, monthly trends, and expense
-          intelligence. Completely private, offline-first.
+        <p className="text-sm text-muted-foreground max-w-xl mx-auto leading-relaxed">
+          Instant mathematical tie-out verification, Indian merchant &amp; UPI categorization,
+          recurring subscription detection, and multi-account analytics—entirely in your browser.
         </p>
 
-        {/* Supported Banks & Formats Pills */}
-        <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs">
-          <span className="text-muted-foreground font-medium">Supported:</span>
-          {['HDFC Bank', 'Kotak Mahindra', 'ICICI Bank', 'State Bank of India', 'Axis Bank'].map(
-            (b) => (
-              <span
-                key={b}
-                className="inline-flex items-center rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-medium text-foreground border border-border/60"
-              >
-                {b}
-              </span>
-            ),
-          )}
-          <span className="text-muted-foreground/60">•</span>
-          {['.PDF', '.XLS', '.CSV', '.TXT'].map((ext) => (
-            <span
-              key={ext}
-              className="inline-flex items-center rounded-md bg-muted font-mono px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
-            >
-              {ext}
-            </span>
+        <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2">
+          {SUPPORTED_BANKS.map((bank) => (
+            <Badge key={bank} variant="secondary" className="text-[11px]">
+              {bank}
+            </Badge>
           ))}
         </div>
       </div>
 
       <FileDropZone />
 
-      {/* Feature cards below dropzone */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
-        <div className="rounded-xl border border-border bg-card/60 p-4 space-y-2">
-          <div className="h-8 w-8 rounded-lg bg-emerald-500/10 text-emerald-500 flex items-center justify-center font-bold">
-            ✓
-          </div>
-          <h4 className="text-sm font-medium text-foreground">Tie-Out Reconciliation</h4>
+      {/* Three feature highlight cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+        <Card className="p-5 space-y-2">
+          <Badge variant="outline" className="text-[10px] font-mono">
+            Exact Paise Math
+          </Badge>
+          <h3 className="text-sm font-semibold text-foreground">Mathematical Tie-Out</h3>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Every transaction mathematically cross-verified against running balance and
-            opening-closing figures in integer paise.
+            Every statement is verified against running balances and opening-to-closing equations in
+            exact integer paise with zero rounding drift.
           </p>
-        </div>
+        </Card>
 
-        <div className="rounded-xl border border-border bg-card/60 p-4 space-y-2">
-          <div className="h-8 w-8 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center font-bold">
-            ⚡
-          </div>
-          <h4 className="text-sm font-medium text-foreground">India-Aware Pipeline</h4>
+        <Card className="p-5 space-y-2">
+          <Badge variant="outline" className="text-[10px] font-mono">
+            250+ Indian Merchants
+          </Badge>
+          <h3 className="text-sm font-semibold text-foreground">UPI &amp; Bank Intelligence</h3>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Deep parsing for UPI VPA handles, IMPS, NEFT, GST charges, fastag tolls, and popular
-            Indian merchants.
+            Recognizes UPI PSP handles, counterparty banks, recurring subscriptions, cross-account
+            self-transfers, and hidden bank fees automatically.
           </p>
-        </div>
+        </Card>
 
-        <div className="rounded-xl border border-border bg-card/60 p-4 space-y-2">
-          <div className="h-8 w-8 rounded-lg bg-purple-500/10 text-purple-500 flex items-center justify-center font-bold">
-            🔒
-          </div>
-          <h4 className="text-sm font-medium text-foreground">Zero Cloud Storage</h4>
+        <Card className="p-5 space-y-2">
+          <Badge variant="outline" className="text-[10px] font-mono">
+            Offline-First
+          </Badge>
+          <h3 className="text-sm font-semibold text-foreground">Zero-Cloud Privacy</h3>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Runs exclusively in your browser. Raw PDF files and passwords are never transmitted or
-            stored on any server.
+            PDF unlocking, Excel/CSV extraction, and analytics execute locally in Web Workers.
+            Passwords stay in memory only and are never saved.
           </p>
-        </div>
+        </Card>
       </div>
     </div>
   );

@@ -3,7 +3,7 @@ import { processExtractedDoc } from '@/pipeline';
 import { parseDelimitedText } from '@/pipeline/extract/csv-sniffer';
 import { parseExcelWorkbook } from '@/pipeline/extract/excel-parser';
 import type { ExtractedDoc, WorkerMessage } from '@/pipeline/extract/types';
-import { addStatementData, rules, txns } from '@/store';
+import { activeTab, addStatementData, rules, showToast, txns } from '@/store';
 
 export interface FileImportItem {
   id: string;
@@ -13,6 +13,8 @@ export interface FileImportItem {
   progress?: number;
 }
 
+const MAX_FILES_PER_BATCH = 20;
+
 export const importQueue = signal<FileImportItem[]>([]);
 export const isProcessing = signal<boolean>(false);
 export const passwordPrompt = signal<{
@@ -20,14 +22,26 @@ export const passwordPrompt = signal<{
   filename: string;
   isRetry: boolean;
   resolve: (password: string) => void;
+  cancel: () => void;
 } | null>(null);
 
-// In-memory password cache for batch (never persisted)
+// In-memory password cache for the active batch only (never persisted, auto-cleared on batch finish)
 let batchPasswordCache: string | null = null;
+
+export function clearBatchPasswordCache() {
+  batchPasswordCache = null;
+}
 
 export function useFileImport() {
   const queueFiles = (files: File[]) => {
-    const valid = files.slice(0, 20).map((file) => ({
+    if (files.length > MAX_FILES_PER_BATCH) {
+      showToast(
+        `Only the first ${MAX_FILES_PER_BATCH} files were queued (maximum ${MAX_FILES_PER_BATCH} statements per batch).`,
+        'warn',
+      );
+    }
+
+    const valid = files.slice(0, MAX_FILES_PER_BATCH).map((file) => ({
       id: `${file.name}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       file,
       status: 'pending' as const,
@@ -41,6 +55,11 @@ export function useFileImport() {
   const processQueue = async () => {
     if (isProcessing.value) return;
     isProcessing.value = true;
+
+    let succeededCount = 0;
+    let mergedCount = 0;
+    let totalPreservedEdits = 0;
+    let hasReviewIssues = false;
 
     try {
       while (true) {
@@ -90,15 +109,45 @@ export function useFileImport() {
 
           // Run processing pipeline
           const result = await processExtractedDoc(doc, rules.value, txns.value);
-          addStatementData(result.account, result.statement, result.txns);
+          const summary = addStatementData(result.account, result.statement, result.txns, {
+            autoNavigate: false,
+            matchedExistingTransferIds: result.matchedExistingTransferIds,
+          });
+
+          succeededCount++;
+          if (summary.mergedExisting) mergedCount++;
+          totalPreservedEdits += summary.preservedManualEdits;
+
+          if (
+            result.statement.issues.some((i) => i.severity === 'error') ||
+            result.statement.verification === 'needs-review'
+          ) {
+            hasReviewIssues = true;
+          }
 
           updateItemStatus(item.id, 'done');
         } catch (err: any) {
-          console.error('File import error:', err);
           updateItemStatus(item.id, 'error', err?.message || 'Processing failed');
         }
       }
+
+      // Navigate once the entire batch completes
+      if (succeededCount > 0) {
+        activeTab.value = hasReviewIssues ? 'review' : 'overview';
+        const stmtWord = succeededCount === 1 ? 'statement' : 'statements';
+        const verb = mergedCount === succeededCount ? 'Updated' : 'Imported';
+        const preservedNote =
+          totalPreservedEdits > 0
+            ? ` · preserved ${totalPreservedEdits} manual ${totalPreservedEdits === 1 ? 'edit' : 'edits'}`
+            : '';
+        showToast(
+          `${verb} ${succeededCount} ${stmtWord} locally${preservedNote}`,
+          hasReviewIssues ? 'warn' : 'success',
+        );
+      }
     } finally {
+      // Strict memory-only password lifecycle: never retain PDF passwords after batch completes
+      batchPasswordCache = null;
       isProcessing.value = false;
     }
   };
@@ -114,15 +163,17 @@ export function useFileImport() {
       batchPasswordCache = password;
     }
     if (passwordPrompt.value) {
-      passwordPrompt.value.resolve(password);
+      const current = passwordPrompt.value;
       passwordPrompt.value = null;
+      current.resolve(password);
     }
   };
 
   const cancelPassword = () => {
     if (passwordPrompt.value) {
-      updateItemStatus(passwordPrompt.value.fileId, 'error', 'Password prompt cancelled');
+      const current = passwordPrompt.value;
       passwordPrompt.value = null;
+      current.cancel();
     }
   };
 
@@ -148,47 +199,62 @@ function extractPdfInWorker(item: FileImportItem): Promise<ExtractedDoc> {
       type: 'module',
     });
 
-    const fileBuffer = await item.file.arrayBuffer();
-
-    worker.onmessage = (e: MessageEvent<WorkerMessage>) => {
-      const msg = e.data;
-
-      if (msg.type === 'need_password') {
-        // If we have cached batch password and this is not a retry, use it directly
-        if (batchPasswordCache && !msg.isRetry) {
-          worker.postMessage({ type: 'submit_password', password: batchPasswordCache });
-          return;
-        }
-
-        // Otherwise prompt user
-        passwordPrompt.value = {
-          fileId: item.id,
-          filename: item.file.name,
-          isRetry: msg.isRetry,
-          resolve: (pwd: string) => {
-            worker.postMessage({ type: 'submit_password', password: pwd });
-          },
-        };
-      } else if (msg.type === 'success') {
-        worker.terminate();
-        resolve(msg.doc);
-      } else if (msg.type === 'error') {
-        worker.terminate();
-        reject(new Error(msg.error));
-      }
-    };
-
-    worker.onerror = (err) => {
+    let settled = false;
+    const cleanupAndResolve = (doc: ExtractedDoc) => {
+      if (settled) return;
+      settled = true;
       worker.terminate();
-      reject(new Error(err.message || 'Worker extraction failed'));
+      resolve(doc);
+    };
+    const cleanupAndReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      reject(err);
     };
 
-    // Kick off extraction
-    worker.postMessage({
-      type: 'extract',
-      fileData: fileBuffer,
-      filename: item.file.name,
-      password: batchPasswordCache || undefined,
-    });
+    try {
+      const fileBuffer = await item.file.arrayBuffer();
+
+      worker.onmessage = (e: MessageEvent<WorkerMessage>) => {
+        const msg = e.data;
+
+        if (msg.type === 'need_password') {
+          if (batchPasswordCache && !msg.isRetry) {
+            worker.postMessage({ type: 'submit_password', password: batchPasswordCache });
+            return;
+          }
+
+          passwordPrompt.value = {
+            fileId: item.id,
+            filename: item.file.name,
+            isRetry: msg.isRetry,
+            resolve: (pwd: string) => {
+              worker.postMessage({ type: 'submit_password', password: pwd });
+            },
+            cancel: () => {
+              cleanupAndReject(new Error('Password prompt cancelled'));
+            },
+          };
+        } else if (msg.type === 'success') {
+          cleanupAndResolve(msg.doc);
+        } else if (msg.type === 'error') {
+          cleanupAndReject(new Error(msg.error));
+        }
+      };
+
+      worker.onerror = (err) => {
+        cleanupAndReject(new Error(err.message || 'Worker extraction failed'));
+      };
+
+      worker.postMessage({
+        type: 'extract',
+        fileData: fileBuffer,
+        filename: item.file.name,
+        password: batchPasswordCache || undefined,
+      });
+    } catch (err: any) {
+      cleanupAndReject(new Error(err?.message || 'Unable to read PDF file'));
+    }
   });
 }

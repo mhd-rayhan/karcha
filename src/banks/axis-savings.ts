@@ -9,6 +9,13 @@ export const axisSavingsTemplate: BankTemplate = {
   detect: {
     allOf: ['AXIS BANK'],
     anyOf: ['Statement of Account', 'Particulars', 'Customer ID'],
+    noneOf: [
+      'Credit Card Statement',
+      'Payment Due Date',
+      'Total Payment Due',
+      'Card Number',
+      'EDGE Reward Points',
+    ],
   },
   header: {
     date: ['Tran Date', 'Date'],

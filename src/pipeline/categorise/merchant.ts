@@ -162,6 +162,8 @@ export function resolveUpiApp(narration: string, refOrVpa?: string, channel?: Tx
     text.includes('@paytm') ||
     text.includes('@ptyes') ||
     text.includes('@ptaxis') ||
+    text.includes('@ptsbi') ||
+    text.includes('@pthdfc') ||
     text.includes('paytm')
   ) {
     return 'Paytm';
@@ -169,7 +171,7 @@ export function resolveUpiApp(narration: string, refOrVpa?: string, channel?: Tx
   if (text.includes('@upi') || text.includes('bhim')) {
     return 'BHIM';
   }
-  if (text.includes('@cred')) {
+  if (text.includes('@cred') || text.includes('@yescred') || text.includes('@axisb')) {
     return 'CRED';
   }
   if (
@@ -191,7 +193,7 @@ export function resolveUpiApp(narration: string, refOrVpa?: string, channel?: Tx
   if (text.includes('@superyes') || text.includes('super.money')) {
     return 'super.money';
   }
-  if (text.includes('@navi')) {
+  if (text.includes('@navi') || text.includes('@naviaxis')) {
     return 'Navi';
   }
   if (text.includes('@kotak') || text.includes('@kmbl')) {
@@ -202,6 +204,15 @@ export function resolveUpiApp(narration: string, refOrVpa?: string, channel?: Tx
   }
   if (text.includes('@icici')) {
     return 'ICICI iMobile';
+  }
+  if (text.includes('@barodampay')) {
+    return 'bob World UPI';
+  }
+  if (text.includes('@federal') || text.includes('@fbl')) {
+    return 'Federal Bank UPI';
+  }
+  if (text.includes('@idfcfirst')) {
+    return 'IDFC FIRST UPI';
   }
   if (text.includes('upi')) {
     return 'Other UPI App';
@@ -246,8 +257,20 @@ export function resolveCounterpartyBank(narration: string): string {
   if (/\b(YES BANK|YESB0\d*)\b/.test(upper)) {
     return 'Yes Bank';
   }
-  if (/\b(BANK OF BARODA|BOB)\b/.test(upper)) {
+  if (/\b(BANK OF BARODA|BARB0\d*|BOB)\b/.test(upper)) {
     return 'Bank of Baroda';
+  }
+  if (/\b(BANK OF INDIA|BKID0\d*)\b/.test(upper)) {
+    return 'Bank of India';
+  }
+  if (/\b(CENTRAL BANK OF INDIA|CBIN0\d*)\b/.test(upper)) {
+    return 'Central Bank of India';
+  }
+  if (/\b(INDIAN BANK|IDIB0\d*)\b/.test(upper)) {
+    return 'Indian Bank';
+  }
+  if (/\b(UCO BANK|UCBA0\d*)\b/.test(upper)) {
+    return 'UCO Bank';
   }
   if (/\b(CANARA BANK|CANARA|CNRB0\d*)\b/.test(upper)) {
     return 'Canara Bank';
@@ -266,6 +289,18 @@ export function resolveCounterpartyBank(narration: string): string {
   }
   if (/\b(FEDERAL BANK|FDRL0\d*)\b/.test(upper)) {
     return 'Federal Bank';
+  }
+  if (/\b(AU SMALL FINANCE|AUBL0\d*)\b/.test(upper)) {
+    return 'AU Small Finance Bank';
+  }
+  if (/\b(RBL BANK|RATN0\d*)\b/.test(upper)) {
+    return 'RBL Bank';
+  }
+  if (/\b(BANDHAN BANK|BDBL0\d*)\b/.test(upper)) {
+    return 'Bandhan Bank';
+  }
+  if (/\b(SOUTH INDIAN BANK|SIBL0\d*)\b/.test(upper)) {
+    return 'South Indian Bank';
   }
   if (/\b(HDFC BANK|HDFC0\d*)\b/.test(upper)) {
     return 'HDFC Bank';

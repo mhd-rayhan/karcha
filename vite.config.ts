@@ -10,7 +10,7 @@ export default defineConfig({
     preact(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'robots.txt', 'icons/*.png'],
+      includeAssets: ['favicon.png', 'logo.png', 'icons/*.png'],
       manifest: {
         name: 'Kharcha — Bank Statement Analyzer',
         short_name: 'Kharcha',
@@ -36,6 +36,10 @@ export default defineConfig({
       },
     }),
   ],
+  server: {
+    port: 3000,
+    host: '0.0.0.0',
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

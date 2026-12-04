@@ -1,131 +1,355 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import { useTheme } from '@/hooks/use-theme';
+import {
+  exportRulesBackup,
+  exportWorkspaceBackup,
+  parseAndValidateBackup,
+  type ValidatedBackup,
+} from '@/lib/backup';
 import { generateRedactedDiagnostics } from '@/lib/diagnostics';
 import { downloadFile } from '@/lib/export';
-import { clearAllData, settings, statements, txns } from '@/store';
-import { saveToDB } from '@/store/persistence';
+import {
+  accounts,
+  clearAllData,
+  importRulesPack,
+  restoreWorkspaceState,
+  rules,
+  settings,
+  showToast,
+  statements,
+  txns,
+  updateAccountLabel,
+  updateSettings,
+} from '@/store';
+import { getAccountDisplayName } from '@/store/selectors';
+import { RulesManager } from './RulesManager';
+
+const MULTIPLIER_OPTIONS = [2, 3, 4, 5];
 
 export function SettingsView() {
   const { theme, setTheme } = useTheme();
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [pendingBackup, setPendingBackup] = useState<ValidatedBackup | null>(null);
+  const [selectedDiagStmtId, setSelectedDiagStmtId] = useState<string>('');
+  const [labelDrafts, setLabelDrafts] = useState<Record<string, string>>({});
+  const backupInputRef = useRef<HTMLInputElement>(null);
+
+  const stmtList = statements.value;
+  const accList = accounts.value;
+  const ruleList = rules.value;
+  const currentSettings = settings.value;
+
+  useEffect(() => {
+    if (stmtList.length > 0 && !stmtList.some((s) => s.id === selectedDiagStmtId)) {
+      setSelectedDiagStmtId(stmtList[0].id);
+    }
+  }, [stmtList, selectedDiagStmtId]);
+
+  useEffect(() => {
+    const nextDrafts: Record<string, string> = {};
+    for (const acc of accList) {
+      nextDrafts[acc.id] = acc.label || '';
+    }
+    setLabelDrafts(nextDrafts);
+  }, [accList]);
 
   const handleTogglePersistence = async (enabled: boolean) => {
-    const nextPersistence = enabled ? 'device' : 'session';
-    settings.value = { ...settings.value, persistence: nextPersistence };
-    if (enabled) {
-      await saveToDB();
-    }
+    await updateSettings({ persistence: enabled ? 'device' : 'session' });
+    showToast(
+      enabled
+        ? 'Device persistence enabled. Data is stored locally in IndexedDB.'
+        : 'Switched to session-only mode and wiped local IndexedDB.',
+    );
   };
 
   const handleExportDiagnostics = () => {
-    if (statements.value.length === 0) return;
-    const current = statements.value[0];
-    const diag = generateRedactedDiagnostics(current, txns.value);
-    downloadFile(diag, `kharcha_diagnostics_${current.id}.json`, 'application/json');
+    if (stmtList.length === 0) return;
+    const target = stmtList.find((s) => s.id === selectedDiagStmtId) || stmtList[0];
+    const diag = generateRedactedDiagnostics(target, txns.value);
+    downloadFile(diag, `kharcha_diagnostics_${target.id}.json`, 'application/json');
+    showToast('Redacted diagnostics JSON downloaded.', 'success');
+  };
+
+  const handleExportWorkspace = () => {
+    const json = exportWorkspaceBackup({
+      accounts: accList,
+      statements: stmtList,
+      txns: txns.value,
+      rules: ruleList,
+      settings: currentSettings,
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadFile(json, `kharcha_workspace_${stamp}.json`, 'application/json');
+    showToast('Full workspace backup JSON downloaded.', 'success');
+  };
+
+  const handleExportRules = () => {
+    if (ruleList.length === 0) return;
+    const json = exportRulesBackup(ruleList);
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadFile(json, `kharcha_rules_${stamp}.json`, 'application/json');
+    showToast('Categorization rules JSON downloaded.', 'success');
+  };
+
+  const handleBackupFileSelected = async (e: any) => {
+    const file = e.target?.files?.[0] as File | undefined;
+    if (!file) return;
+    e.target.value = '';
+    try {
+      const text = await file.text();
+      const validated = parseAndValidateBackup(text);
+      setPendingBackup(validated);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to read backup file.', 'warn');
+    }
+  };
+
+  const handleConfirmRestoreBackup = () => {
+    if (!pendingBackup) return;
+    const backup = pendingBackup;
+    setPendingBackup(null);
+
+    if (backup.kind === 'workspace') {
+      restoreWorkspaceState({
+        accounts: backup.accounts,
+        statements: backup.statements,
+        txns: backup.txns,
+        rules: backup.rules,
+        settings: backup.settings,
+      });
+      if (backup.settings.theme) {
+        setTheme(backup.settings.theme);
+      }
+      showToast(
+        `Restored ${backup.statements.length} statement${backup.statements.length === 1 ? '' : 's'}, ${backup.txns.length} transactions, and ${backup.rules.length} rules.`,
+        'success',
+      );
+      return;
+    }
+
+    const { addedRules, updatedTxns } = importRulesPack(backup.rules);
+    showToast(
+      `Imported ${addedRules} new rule${addedRules === 1 ? '' : 's'}${updatedTxns > 0 ? ` and recategorised ${updatedTxns} transaction${updatedTxns === 1 ? '' : 's'}` : ''}.`,
+      'success',
+    );
   };
 
   return (
     <div className="max-w-3xl mx-auto py-8 px-4 sm:px-6 space-y-6 animate-fade-in">
       <div>
-        <h1 className="text-xl font-bold tracking-tight text-foreground">Settings & Privacy</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          Settings &amp; Privacy
+        </h1>
         <p className="text-xs text-muted-foreground mt-0.5">
-          Manage local storage, theme appearance, and data isolation
+          Manage appearance, categorization rules, analysis thresholds, and local browser storage
         </p>
       </div>
 
-      {/* 1. Theme Preferences */}
-      <Card className="border-border">
-        <CardHeader className="pb-3">
+      {/* 1. Appearance */}
+      <Card className="border-border/60">
+        <CardHeader className="pb-3 border-b border-border/40">
           <CardTitle className="text-sm font-semibold text-foreground">Appearance</CardTitle>
-          <p className="text-xs text-muted-foreground">Select color theme for the interface</p>
+          <p className="text-xs text-muted-foreground">
+            Choose between light, dark, or your system default theme
+          </p>
         </CardHeader>
-        <CardContent>
-          <div className="flex rounded-md border border-input p-1 bg-muted/30 max-w-xs">
-            <button
-              type="button"
-              onClick={() => setTheme('light')}
-              className={`flex-1 rounded py-1.5 text-xs font-medium transition-colors ${
-                theme === 'light'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground'
-              }`}
-            >
-              Light
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme('dark')}
-              className={`flex-1 rounded py-1.5 text-xs font-medium transition-colors ${
-                theme === 'dark'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground'
-              }`}
-            >
-              Dark
-            </button>
-            <button
-              type="button"
-              onClick={() => setTheme('system')}
-              className={`flex-1 rounded py-1.5 text-xs font-medium transition-colors ${
-                theme === 'system'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground'
-              }`}
-            >
-              System
-            </button>
+        <CardContent className="pt-4">
+          <div className="flex rounded-md border border-input p-0.5 bg-muted/30 w-full sm:w-64">
+            {(['light', 'dark', 'system'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setTheme(mode)}
+                className={`flex-1 rounded py-1.5 text-xs font-medium capitalize transition-colors cursor-pointer ${
+                  theme === mode
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {mode}
+              </button>
+            ))}
           </div>
         </CardContent>
       </Card>
 
-      {/* 2. Data Storage & Persistence */}
-      <Card className="border-border">
-        <CardHeader className="pb-3">
+      {/* 2. Categorization Rules Manager */}
+      <RulesManager />
+
+      {/* 3. Account Nicknames (shown when accounts exist) */}
+      {accList.length > 0 && (
+        <Card className="border-border/60">
+          <CardHeader className="pb-3 border-b border-border/40">
+            <CardTitle className="text-sm font-semibold text-foreground">
+              Account Nicknames
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Give imported bank accounts or credit cards friendly names across all dashboards and
+              filters.
+            </p>
+          </CardHeader>
+          <CardContent className="pt-4 space-y-3">
+            {accList.map((acc) => (
+              <div
+                key={acc.id}
+                className="flex flex-col sm:flex-row sm:items-center gap-2.5 justify-between"
+              >
+                <div className="flex items-center gap-2 min-w-[180px]">
+                  <span className="text-xs font-semibold text-foreground">
+                    {acc.bank} ••{acc.last4}
+                  </span>
+                  <Badge variant="outline" className="text-[10px]">
+                    {acc.product === 'card'
+                      ? 'Credit Card'
+                      : acc.product === 'current'
+                        ? 'Current'
+                        : 'Savings'}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-2 flex-1 max-w-sm">
+                  <Input
+                    aria-label={`Nickname for ${acc.bank} ${acc.last4}`}
+                    type="text"
+                    value={labelDrafts[acc.id] ?? ''}
+                    onInput={(e: any) =>
+                      setLabelDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                    }
+                    placeholder={`${acc.bank} ••${acc.last4}`}
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      updateAccountLabel(acc.id, labelDrafts[acc.id] ?? '');
+                      showToast('Account nickname updated.', 'success');
+                    }}
+                  >
+                    Save
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* 4. Analysis Preferences */}
+      <Card className="border-border/60">
+        <CardHeader className="pb-3 border-b border-border/40">
+          <CardTitle className="text-sm font-semibold text-foreground">
+            Analysis Preferences
+          </CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Control ignored-row visibility and unusual spending sensitivity
+          </p>
+        </CardHeader>
+        <CardContent className="pt-4 space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <label
+                htmlFor="setting-hide-ignored"
+                className="text-xs font-medium text-foreground block cursor-pointer"
+              >
+                Hide ignored rows in Transactions table
+              </label>
+              <span className="text-[11px] text-muted-foreground block">
+                Ignored rows are always excluded from KPIs and tie-out; enable to hide them from the
+                ledger too.
+              </span>
+            </div>
+            <input
+              id="setting-hide-ignored"
+              type="checkbox"
+              checked={currentSettings.hideIgnoredRows}
+              onChange={(e: any) => updateSettings({ hideIgnoredRows: e.target.checked })}
+              className="h-4 w-4 rounded border-border text-primary focus:ring-ring cursor-pointer shrink-0"
+            />
+          </div>
+
+          <div className="pt-4 border-t border-border/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <span className="text-xs font-medium text-foreground block">
+                Unusual spend spike threshold
+              </span>
+              <span className="text-[11px] text-muted-foreground block">
+                Flag outflows greater than this multiple of your median spend (minimum ₹1,000)
+              </span>
+            </div>
+            <div className="flex rounded-md border border-input p-0.5 bg-muted/30 w-full sm:w-48">
+              {MULTIPLIER_OPTIONS.map((mult) => (
+                <button
+                  key={mult}
+                  type="button"
+                  onClick={() => updateSettings({ unusualMultiplier: mult })}
+                  className={`flex-1 rounded py-1 text-xs font-mono font-medium transition-colors cursor-pointer num ${
+                    currentSettings.unusualMultiplier === mult
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {mult}×
+                </button>
+              ))}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 5. Device Persistence */}
+      <Card className="border-border/60">
+        <CardHeader className="pb-3 border-b border-border/40">
           <CardTitle className="text-sm font-semibold text-foreground">
             Device Persistence
           </CardTitle>
           <p className="text-xs text-muted-foreground">
-            Kharcha defaults to in-memory session only. Enable below if you want data remembered on
-            this machine.
+            By default, Kharcha runs in memory only. Enable below to keep data across reloads.
           </p>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between">
+        <CardContent className="pt-4 space-y-4">
+          <div className="flex items-center justify-between gap-4">
             <div className="space-y-0.5 max-w-md">
-              <span className="text-xs font-medium text-foreground block">
+              <label
+                htmlFor="setting-device-persistence"
+                className="text-xs font-medium text-foreground block cursor-pointer"
+              >
                 Keep data on this device (IndexedDB)
-              </span>
+              </label>
               <span className="text-[11px] text-muted-foreground block">
-                When disabled, all statement data is immediately lost as soon as you close or reload
-                this browser tab.
+                When turned off, local IndexedDB storage is wiped immediately and all data
+                disappears when you close or reload this tab.
               </span>
             </div>
             <input
+              id="setting-device-persistence"
               type="checkbox"
-              checked={settings.value.persistence === 'device'}
+              checked={currentSettings.persistence === 'device'}
               onChange={(e: any) => handleTogglePersistence(e.target.checked)}
-              className="h-5 w-5 rounded border-border text-primary focus:ring-ring cursor-pointer"
+              className="h-4 w-4 rounded border-border text-primary focus:ring-ring cursor-pointer shrink-0"
             />
           </div>
 
-          <div className="pt-2 border-t border-border flex items-center justify-between">
+          <div className="pt-4 border-t border-border/50 flex flex-wrap items-center justify-between gap-3">
             <div>
               <span className="text-xs font-medium text-destructive block">
                 Clear All Local Data
               </span>
               <span className="text-[11px] text-muted-foreground block">
-                Wipes all imported statements, accounts, transactions, and learned rules from this
-                device.
+                Erases all imported statements, accounts, transactions, and rules from memory and
+                IndexedDB.
               </span>
             </div>
             <Button
               variant="destructive"
               size="sm"
-              onClick={() => {
-                if (confirm('Are you sure you want to completely erase all statement data?')) {
-                  clearAllData();
-                }
-              }}
+              onClick={() => setConfirmClearOpen(true)}
+              disabled={stmtList.length === 0 && txns.value.length === 0 && accList.length === 0}
             >
               Erase Everything
             </Button>
@@ -133,34 +357,106 @@ export function SettingsView() {
         </CardContent>
       </Card>
 
-      {/* 3. Diagnostics for Bank Support */}
-      <Card className="border-border">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-semibold text-foreground">
-            Support & Diagnostics
-          </CardTitle>
+      {/* 6. Local Workspace & Rules Backup */}
+      <Card className="border-border/60">
+        <CardHeader className="pb-3 border-b border-border/40">
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle className="text-sm font-semibold text-foreground">
+              Workspace Backup &amp; Restore
+            </CardTitle>
+            <Badge variant="outline" className="text-[10px] font-mono">
+              Local JSON
+            </Badge>
+          </div>
           <p className="text-xs text-muted-foreground">
-            Share layout metadata when requesting support for a new bank or reporting parser issues.
+            Export or restore your full workspace (accounts, statements, manual edits, and rules) or
+            share a rules pack across devices—strictly offline.
           </p>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="pt-4 space-y-3">
+          <input
+            ref={backupInputRef}
+            id="backup-json-upload"
+            type="file"
+            accept=".json,application/json"
+            onChange={handleBackupFileSelected}
+            className="sr-only"
+            aria-label="Import Kharcha backup or rules JSON"
+          />
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Our diagnostics export strictly redacts all PII. It contains only layout fingerprints,
-            issue codes, and line counts. Amounts, narrations, and dates are completely excluded.
+            Backups are validated locally before applying and never include PDF passwords. Restoring
+            a workspace backup replaces your current in-memory session; importing a rules pack
+            merges new rules without touching manual edits.
           </p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExportDiagnostics}
-            disabled={statements.value.length === 0}
-          >
-            Download Redacted Diagnostics (JSON)
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportWorkspace}
+              disabled={stmtList.length === 0 && ruleList.length === 0}
+            >
+              Export Workspace (JSON)
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportRules}
+              disabled={ruleList.length === 0}
+            >
+              Export Rules ({ruleList.length})
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => backupInputRef.current?.click()}>
+              Import Backup / Rules (JSON)
+            </Button>
+          </div>
         </CardContent>
       </Card>
 
-      {/* 4. Privacy Guarantee */}
-      <Card className="border-border bg-muted/20">
+      {/* 7. Support & Diagnostics */}
+      <Card className="border-border/60">
+        <CardHeader className="pb-3 border-b border-border/40">
+          <CardTitle className="text-sm font-semibold text-foreground">
+            Support &amp; Diagnostics
+          </CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Export PII-redacted layout metadata when reporting parser issues or requesting a new
+            bank template.
+          </p>
+        </CardHeader>
+        <CardContent className="pt-4 space-y-3">
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            Diagnostics strictly exclude narrations, amounts, account numbers, and dates. Only
+            parser template IDs, issue codes, and row counts are included.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {stmtList.length > 1 && (
+              <Select
+                aria-label="Select statement for diagnostics"
+                value={selectedDiagStmtId}
+                onChange={(e: any) => setSelectedDiagStmtId(e.target.value)}
+                className="h-8 text-xs w-auto min-w-[220px]"
+              >
+                {stmtList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {getAccountDisplayName(s.accountId)} ({s.periodStart})
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportDiagnostics}
+              disabled={stmtList.length === 0}
+            >
+              Download Redacted Diagnostics (JSON)
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 7. Verifiable Privacy Guarantee */}
+      <Card className="border-border/60 bg-muted/20">
         <CardHeader className="pb-2">
           <CardTitle className="text-xs font-semibold text-foreground uppercase tracking-wider">
             Verifiable Privacy Guarantee
@@ -168,33 +464,31 @@ export function SettingsView() {
         </CardHeader>
         <CardContent className="space-y-2 text-xs text-muted-foreground leading-relaxed">
           <p className="font-medium text-foreground">
-            &ldquo;Statements are read in this browser tab and are not uploaded. You can confirm in
-            your browser&apos;s network tab.&rdquo;
+            &ldquo;Statements are parsed entirely inside this browser tab and never uploaded. You
+            can verify this in your browser&apos;s Network inspector.&rdquo;
           </p>
           <p>
-            Kharcha makes zero cross-origin network requests. It runs entirely inside standard Web
-            Workers and client-side memory using pure TypeScript parsers.
+            PDF unlocking, Excel/CSV extraction, accounting tie-out, and categorization run locally
+            in Web Workers and memory-only closures.
           </p>
         </CardContent>
       </Card>
 
-      {/* 5. Open Source Repository */}
-      <Card className="border-border">
+      {/* 8. Open Source */}
+      <Card className="border-border/60">
         <CardHeader className="pb-2">
-          <CardTitle className="text-xs font-semibold text-foreground uppercase tracking-wider">
-            Open Source
-          </CardTitle>
+          <CardTitle className="text-sm font-semibold text-foreground">Open Source</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2 text-xs text-muted-foreground leading-relaxed">
+        <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-muted-foreground">
           <p>
-            Kharcha is 100% free, MIT-licensed open-source software. You can inspect the source
-            code, contribute bank templates, or report issues on GitHub:
+            Kharcha is open-source software. Inspect the code, verify the zero-cloud guarantee, or
+            contribute bank templates on GitHub.
           </p>
           <a
             href="https://github.com/mhd-rayhan/karcha"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline mt-1"
+            className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-md border border-input bg-background text-xs font-medium text-foreground hover:bg-accent/10 transition-colors shrink-0"
           >
             <svg className="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -203,10 +497,43 @@ export function SettingsView() {
                 clipRule="evenodd"
               />
             </svg>
-            github.com/mhd-rayhan/karcha
+            GitHub Repository
           </a>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        isOpen={confirmClearOpen}
+        title="Erase All Local Data"
+        description="This permanently removes all imported statements, accounts, transactions, and custom rules from memory and IndexedDB. This action cannot be undone."
+        confirmLabel="Erase Everything"
+        onCancel={() => setConfirmClearOpen(false)}
+        onConfirm={() => {
+          setConfirmClearOpen(false);
+          clearAllData();
+          showToast('All local workspace data erased.');
+        }}
+      />
+
+      <ConfirmDialog
+        isOpen={pendingBackup !== null}
+        title={
+          pendingBackup?.kind === 'workspace'
+            ? 'Restore Workspace Backup'
+            : 'Import Categorization Rules'
+        }
+        description={
+          pendingBackup?.kind === 'workspace'
+            ? `Replace your current session with ${pendingBackup.accounts.length} account${pendingBackup.accounts.length === 1 ? '' : 's'}, ${pendingBackup.statements.length} statement${pendingBackup.statements.length === 1 ? '' : 's'}, ${pendingBackup.txns.length} transaction${pendingBackup.txns.length === 1 ? '' : 's'}, and ${pendingBackup.rules.length} rule${pendingBackup.rules.length === 1 ? '' : 's'}?`
+            : pendingBackup?.kind === 'rules'
+              ? `Merge ${pendingBackup.rules.length} categorization rule${pendingBackup.rules.length === 1 ? '' : 's'} into your workspace and reapply them to auto-categorised transactions?`
+              : ''
+        }
+        confirmLabel={pendingBackup?.kind === 'workspace' ? 'Restore Workspace' : 'Import Rules'}
+        variant="primary"
+        onCancel={() => setPendingBackup(null)}
+        onConfirm={handleConfirmRestoreBackup}
+      />
     </div>
   );
 }

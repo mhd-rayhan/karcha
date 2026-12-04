@@ -7,8 +7,9 @@ export const sbiSavingsTemplate: BankTemplate = {
   bank: 'SBI' as BankId,
   product: 'savings',
   detect: {
-    allOf: ['STATE BANK OF INDIA'],
-    anyOf: ['Account Statement', 'Statement of Account', 'INB Reference'],
+    allOf: ['STATE BANK OF INDIA|SBIN0'],
+    anyOf: ['Account Statement', 'Statement of Account', 'INB Reference', 'Txn Date'],
+    noneOf: ['SBI Card', 'Credit Card Statement', 'Payment Due Date', 'Total Amount Due'],
   },
   header: {
     date: ['Txn Date', 'Date'],

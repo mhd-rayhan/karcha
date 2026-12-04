@@ -7,7 +7,7 @@ export const iciciSavingsTemplate: BankTemplate = {
   bank: 'ICICI' as BankId,
   product: 'savings',
   detect: {
-    allOf: ['ICICI'],
+    allOf: ['ICICI\\s*BANK|ICIC0|OpTransactionHistory|\\bICICI\\b'],
     anyOf: [
       'Statement of Account',
       'Account Statement',

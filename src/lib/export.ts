@@ -22,9 +22,13 @@ export function sanitizeCsvCell(value: string | number | undefined | null): stri
   return safeStr;
 }
 
-export function exportTransactionsToCsv(txns: Txn[]): string {
+export function exportTransactionsToCsv(
+  txns: Txn[],
+  accountLabels?: ReadonlyMap<string, string>,
+): string {
   const headers = [
     'Date',
+    'Account',
     'Narration',
     'Merchant',
     'Category',
@@ -38,6 +42,7 @@ export function exportTransactionsToCsv(txns: Txn[]): string {
 
   const rows = txns.map((t) => [
     sanitizeCsvCell(t.date),
+    sanitizeCsvCell(accountLabels?.get(t.accountId) || t.accountId),
     sanitizeCsvCell(t.narration),
     sanitizeCsvCell(t.merchant || ''),
     sanitizeCsvCell(t.category),
@@ -65,5 +70,8 @@ export function downloadFile(content: string, filename: string, mimeType: string
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Defer revocation so Safari/mobile browsers finish streaming the download cleanly
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
 }

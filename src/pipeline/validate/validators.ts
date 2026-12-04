@@ -3,10 +3,38 @@ import type { Paise } from '@/types/brands';
 import type { Issue, Statement, Txn, VerificationState } from '@/types/models';
 
 const TEN_CRORES_PAISE = (10_00_00_000 * 100) as Paise;
+const MAX_BAL_CHAIN_ISSUES = 5;
 
 export interface ValidationContext {
   statement: Omit<Statement, 'id' | 'importedAt' | 'verification' | 'issues'>;
   txns: Txn[];
+}
+
+/**
+ * Orders transactions chronologically while preserving same-day statement execution order
+ * for both ascending (oldest-first) and descending (newest-first) bank exports.
+ */
+function orderChronologically(txns: Txn[]): Txn[] {
+  if (txns.length <= 1) return [...txns];
+
+  // First order by statement physical order (page, line)
+  const inSourceOrder = [...txns].sort(
+    (a, b) => a.source.page - b.source.page || a.source.line - b.source.line,
+  );
+
+  // Detect whether the physical statement is reverse-chronological (newest-first)
+  const firstDate = inSourceOrder[0].date;
+  const lastDate = inSourceOrder[inSourceOrder.length - 1].date;
+  const isReverseChronological = firstDate > lastDate;
+
+  const baseOrder = isReverseChronological ? [...inSourceOrder].reverse() : inSourceOrder;
+  const indexMap = new Map(baseOrder.map((t, idx) => [t.id, idx]));
+
+  return [...baseOrder].sort((a, b) => {
+    const dateCmp = a.date.localeCompare(b.date);
+    if (dateCmp !== 0) return dateCmp;
+    return (indexMap.get(a.id) ?? 0) - (indexMap.get(b.id) ?? 0);
+  });
 }
 
 export function validateStatement(context: ValidationContext): {
@@ -16,8 +44,11 @@ export function validateStatement(context: ValidationContext): {
   const issues: Issue[] = [];
   const { statement, txns } = context;
 
+  // Active (non-ignored) transactions participate in accounting tie-out
+  const activeTxns = txns.filter((t) => !t.flags.includes('ignored'));
+
   // 1. AMOUNT_SANITY
-  for (const t of txns) {
+  for (const t of activeTxns) {
     if (t.amount === 0) {
       issues.push({
         code: 'AMOUNT_SANITY',
@@ -39,7 +70,7 @@ export function validateStatement(context: ValidationContext): {
   }
 
   // 2. DATE_RANGE
-  for (const t of txns) {
+  for (const t of activeTxns) {
     if (t.date < statement.periodStart || t.date > statement.periodEnd) {
       issues.push({
         code: 'DATE_RANGE',
@@ -53,10 +84,9 @@ export function validateStatement(context: ValidationContext): {
 
   // 3. BAL_CHAIN (for accounts with running balance)
   let balChainBroken = false;
-  let totalBreakPaise = 0 as Paise;
+  let balChainIssueCount = 0;
 
-  // Sort chronologically for balance chain verification
-  const sortedTxns = [...txns].sort((a, b) => a.date.localeCompare(b.date));
+  const sortedTxns = orderChronologically(activeTxns);
   for (let i = 1; i < sortedTxns.length; i++) {
     const prev = sortedTxns[i - 1];
     const curr = sortedTxns[i];
@@ -65,24 +95,25 @@ export function validateStatement(context: ValidationContext): {
       const diff = Math.abs(expectedBalance - curr.balanceAfter) as Paise;
       if (diff > 0) {
         balChainBroken = true;
-        totalBreakPaise = (totalBreakPaise + diff) as Paise;
-        issues.push({
-          code: 'BAL_CHAIN',
-          severity: 'error',
-          message: `Running balance mismatch on page ${curr.source.page}: expected ${formatPaise(expectedBalance)}, found ${formatPaise(curr.balanceAfter)} (diff: ${formatPaise(diff)})`,
-          txnId: curr.id,
-          page: curr.source.page,
-          diffPaise: diff,
-        });
-        break; // Report first break point prominently
+        if (balChainIssueCount < MAX_BAL_CHAIN_ISSUES) {
+          issues.push({
+            code: 'BAL_CHAIN',
+            severity: 'error',
+            message: `Running balance mismatch on ${curr.date} (page ${curr.source.page}): expected ${formatPaise(expectedBalance)}, found ${formatPaise(curr.balanceAfter)} (diff: ${formatPaise(diff)})`,
+            txnId: curr.id,
+            page: curr.source.page,
+            diffPaise: diff,
+          });
+          balChainIssueCount++;
+        }
       }
     }
   }
 
-  // 4. OPEN_CLOSE (opening + sum of amounts = closing)
+  // 4. OPEN_CLOSE (opening + sum of active amounts = closing)
   let openClosePassed = true;
   if (statement.opening !== undefined && statement.closing !== undefined) {
-    const sumAmounts = txns.reduce((acc, t) => acc + t.amount, 0) as Paise;
+    const sumAmounts = activeTxns.reduce((acc, t) => acc + t.amount, 0) as Paise;
     const computedClosing = (statement.opening + sumAmounts) as Paise;
     const diff = Math.abs(computedClosing - statement.closing) as Paise;
 
@@ -101,7 +132,7 @@ export function validateStatement(context: ValidationContext): {
   if (statement.printedTotals) {
     const { moneyIn, moneyOut } = statement.printedTotals;
     if (moneyIn !== undefined) {
-      const sumCredit = txns
+      const sumCredit = activeTxns
         .filter((t) => t.amount > 0)
         .reduce((acc, t) => acc + t.amount, 0) as Paise;
       if (sumCredit !== moneyIn) {
@@ -115,7 +146,7 @@ export function validateStatement(context: ValidationContext): {
       }
     }
     if (moneyOut !== undefined) {
-      const sumDebit = txns
+      const sumDebit = activeTxns
         .filter((t) => t.amount < 0)
         .reduce((acc, t) => acc + Math.abs(t.amount), 0) as Paise;
       if (sumDebit !== Math.abs(moneyOut)) {
@@ -140,8 +171,7 @@ export function validateStatement(context: ValidationContext): {
     }
   } else if (balChainBroken) {
     verification = 'needs-review';
-  } else if (txns.length > 0) {
-    // Has transactions but no opening/closing printed (e.g. some card statements or interim mini statements)
+  } else if (activeTxns.length > 0) {
     verification = 'cannot-verify';
   }
 

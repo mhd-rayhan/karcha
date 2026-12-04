@@ -17,23 +17,69 @@ function expandTabs(line: string, tabSize = 8): string {
   return result;
 }
 
+/**
+ * Splits delimited text into logical records while honoring RFC-4180 quoted multi-line fields.
+ * Embedded newlines inside quoted cells are normalized to single spaces so narrations never split across rows.
+ */
+function splitQuotedRecords(text: string): string[] {
+  const records: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        current += '""';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+        current += ch;
+      }
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') {
+        i++;
+      }
+      if (current.trim().length > 0) {
+        records.push(current);
+      }
+      current = '';
+    } else if ((ch === '\n' || ch === '\r') && inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') {
+        i++;
+      }
+      current += ' ';
+    } else {
+      current += ch;
+    }
+  }
+
+  if (current.trim().length > 0) {
+    records.push(current);
+  }
+
+  return records;
+}
+
 export function parseDelimitedText(text: string, filename: string): ExtractedDoc {
-  const rawLines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (rawLines.length === 0) {
+  const cleanText = text.replace(/^\uFEFF/, '');
+  const rawPhysicalLines = cleanText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (rawPhysicalLines.length === 0) {
     return { pages: 1, items: [], meta: { source: 'csv', filenameHint: filename } };
   }
 
-  const lines = rawLines.map((l) => expandTabs(l, 8));
+  const expandedLines = rawPhysicalLines.map((l) => expandTabs(l, 8));
 
   // Check for dashed ruler line pattern (e.g. "--------  -------------------  --------")
   const rulerRegex = /^[-=]{4,}(\s+[-=]{4,})+/;
-  const rulerIdx = lines.findIndex((l) => rulerRegex.test(l.trim()));
+  const rulerIdx = expandedLines.findIndex((l) => rulerRegex.test(l.trim()));
 
   const items: TextItem[] = [];
   let currentY = 100000; // High decreasing synthetic Y coordinate
 
   if (rulerIdx !== -1) {
-    const rulerLine = lines[rulerIdx];
+    const rulerLine = expandedLines[rulerIdx];
     const bands: { start: number; end: number }[] = [];
     const regex = /[-=]+/g;
     let match: RegExpExecArray | null;
@@ -45,8 +91,8 @@ export function parseDelimitedText(text: string, filename: string): ExtractedDoc
     let tableEnded = false;
     let hadDataRow = false;
 
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
+    for (let i = 0; i < expandedLines.length; i++) {
+      const line = expandedLines[i];
       const isRuler = rulerRegex.test(line.trim());
       const isTableEndMarker =
         hadDataRow &&
@@ -129,17 +175,37 @@ export function parseDelimitedText(text: string, filename: string): ExtractedDoc
     };
   }
 
-  // Sniff delimiter across up to 25 lines
-  const sample = lines.slice(0, 25).join('\n');
-  const counts = {
-    ',': (sample.match(/,/g) || []).length,
-    '\t': (sample.match(/\t/g) || []).length,
-    ';': (sample.match(/;/g) || []).length,
-    '|': (sample.match(/\|/g) || []).length,
+  // Quote-aware logical record splitting (preserves embedded newlines inside quoted narrations)
+  const records = splitQuotedRecords(cleanText);
+
+  // Sniff delimiter on RAW records (before any tab expansion so TSV '\t' is accurately detected)
+  const sampleRecords = records.slice(0, 30);
+  const countDelimiterOutsideQuotes = (delim: string): number => {
+    let total = 0;
+    for (const rec of sampleRecords) {
+      let inQuotes = false;
+      for (let i = 0; i < rec.length; i++) {
+        const ch = rec[i];
+        if (ch === '"') {
+          if (inQuotes && rec[i + 1] === '"') i++;
+          else inQuotes = !inQuotes;
+        } else if (!inQuotes && ch === delim) {
+          total++;
+        }
+      }
+    }
+    return total;
   };
 
-  let delimiter = ',';
-  let maxCount = 0;
+  const counts: Record<string, number> = {
+    ',': countDelimiterOutsideQuotes(','),
+    '\t': countDelimiterOutsideQuotes('\t'),
+    ';': countDelimiterOutsideQuotes(';'),
+    '|': countDelimiterOutsideQuotes('|'),
+  };
+
+  let delimiter = filename.toLowerCase().endsWith('.tsv') && counts['\t'] > 0 ? '\t' : ',';
+  let maxCount = counts[delimiter] || 0;
   for (const [delim, count] of Object.entries(counts)) {
     if (count > maxCount) {
       maxCount = count;
@@ -147,12 +213,12 @@ export function parseDelimitedText(text: string, filename: string): ExtractedDoc
     }
   }
 
-  for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx++) {
-    const rawLine = rawLines[lineIdx];
+  for (let lineIdx = 0; lineIdx < records.length; lineIdx++) {
+    const rawLine = records[lineIdx];
     const cells = splitDelimitedLine(rawLine, delimiter);
 
     for (let colIdx = 0; colIdx < cells.length; colIdx++) {
-      const cell = cells[colIdx].trim();
+      const cell = cells[colIdx].replace(/\s+/g, ' ').trim();
       if (cell) {
         // Assign uniform column grid to eliminate row-width drift
         items.push({
@@ -185,9 +251,9 @@ function splitDelimitedLine(line: string, delimiter: string): string[] {
   for (let i = 0; i < line.length; i++) {
     const char = line[i];
 
-    if (char === '"' || char === "'") {
-      if (inQuotes && line[i + 1] === char) {
-        current += char;
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
         i++; // skip escaped quote
       } else {
         inQuotes = !inQuotes;

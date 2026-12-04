@@ -1,5 +1,10 @@
 [
   { "pattern": "SWIGGY", "category": "food:delivery", "merchant": "Swiggy" },
+  {
+    "pattern": "DISTRICT BY ZOMATO",
+    "category": "entertainment:movies",
+    "merchant": "District by Zomato"
+  },
   { "pattern": "ZOMATO", "category": "food:delivery", "merchant": "Zomato" },
   { "pattern": "BLINKIT", "category": "food:groceries", "merchant": "Blinkit" },
   { "pattern": "ZEPTO", "category": "food:groceries", "merchant": "Zepto" },
@@ -97,6 +102,7 @@
   { "pattern": "EASEMYTRIP", "category": "travel:hotels", "merchant": "EaseMyTrip" },
   { "pattern": "GOIBIBO", "category": "travel:hotels", "merchant": "Goibibo" },
   { "pattern": "YATRA", "category": "travel:hotels", "merchant": "Yatra" },
+  { "pattern": "IXIGO", "category": "travel:hotels", "merchant": "ixigo" },
   { "pattern": "AGODA", "category": "travel:hotels", "merchant": "Agoda" },
   { "pattern": "BOOKING.COM", "category": "travel:hotels", "merchant": "Booking.com" },
   { "pattern": "AIRBNB", "category": "travel:hotels", "merchant": "Airbnb" },
@@ -112,10 +118,12 @@
   { "pattern": "MEESHO", "category": "shopping:online", "merchant": "Meesho" },
   { "pattern": "TATA CLiQ", "category": "shopping:online", "merchant": "Tata CLiQ" },
   { "pattern": "TATACLIQ", "category": "shopping:online", "merchant": "Tata CLiQ" },
+  { "pattern": "TATA NEU", "category": "shopping:online", "merchant": "Tata Neu" },
   { "pattern": "SNAPDEAL", "category": "shopping:online", "merchant": "Snapdeal" },
   { "pattern": "MYNTRA", "category": "shopping:apparel", "merchant": "Myntra" },
   { "pattern": "AJIO", "category": "shopping:apparel", "merchant": "Ajio" },
   { "pattern": "ZARA", "category": "shopping:apparel", "merchant": "Zara" },
+  { "pattern": "ZUDIO", "category": "shopping:apparel", "merchant": "Zudio" },
   { "pattern": "UNIQLO", "category": "shopping:apparel", "merchant": "Uniqlo" },
   { "pattern": "H&M", "category": "shopping:apparel", "merchant": "H&M" },
   { "pattern": "MARKS & SPENCER", "category": "shopping:apparel", "merchant": "Marks & Spencer" },
@@ -172,6 +180,13 @@
     "merchant": "Malabar Gold & Diamonds"
   },
 
+  {
+    "pattern": "AIRTEL XSTREAM",
+    "category": "bills:broadband",
+    "merchant": "Airtel Xstream Fiber"
+  },
+  { "pattern": "JIOFIBER", "category": "bills:broadband", "merchant": "JioFiber Broadband" },
+  { "pattern": "JIOHOTSTAR", "category": "entertainment:streaming", "merchant": "JioHotstar" },
   { "pattern": "AIRTEL", "category": "bills:telecom", "merchant": "Airtel" },
   { "pattern": "JIO", "category": "bills:telecom", "merchant": "Reliance Jio" },
   { "pattern": "VI PREPAID", "category": "bills:telecom", "merchant": "Vodafone Idea (Vi)" },
@@ -304,6 +319,9 @@
   { "pattern": "5PAISA", "category": "investments:stocks", "merchant": "5paisa" },
   { "pattern": "DHAN", "category": "investments:stocks", "merchant": "Dhan Trading" },
   { "pattern": "INDMONEY", "category": "investments:stocks", "merchant": "INDmoney" },
+  { "pattern": "SMALLCASE", "category": "investments:stocks", "merchant": "smallcase" },
+  { "pattern": "KUVERA", "category": "investments:mutual_funds", "merchant": "Kuvera" },
+  { "pattern": "ETMONEY", "category": "investments:mutual_funds", "merchant": "ET Money" },
   { "pattern": "KFINTECH", "category": "investments:mutual_funds", "merchant": "KFintech" },
   { "pattern": "CAMS", "category": "investments:mutual_funds", "merchant": "CAMS Mutual Fund" },
   {
@@ -437,6 +455,7 @@
   },
   { "pattern": "CRED CLUB", "category": "transfers:card_payment", "merchant": "CRED" },
   { "pattern": "CHEQ", "category": "transfers:card_payment", "merchant": "CHEQ Card Bill Payment" },
+  { "pattern": "SBICARD", "category": "transfers:card_payment", "merchant": "SBI Card Payment" },
   { "pattern": "SIMPL", "category": "loans:bnpl", "merchant": "Simpl Pay Later" },
   { "pattern": "LAZYPAY", "category": "loans:bnpl", "merchant": "LazyPay BNPL" },
   { "pattern": "RAZORPAY", "category": "shopping:online", "merchant": "Razorpay Payment Gateway" },
@@ -459,6 +478,10 @@
   { "pattern": "CHATGPT", "category": "entertainment:streaming", "merchant": "OpenAI ChatGPT" },
   { "pattern": "OPENAI", "category": "entertainment:streaming", "merchant": "OpenAI" },
   { "pattern": "ANTHROPIC", "category": "entertainment:streaming", "merchant": "Anthropic Claude" },
+  { "pattern": "PERPLEXITY", "category": "entertainment:streaming", "merchant": "Perplexity AI" },
+  { "pattern": "CURSOR", "category": "entertainment:streaming", "merchant": "Cursor AI" },
+  { "pattern": "APPLE BILL", "category": "entertainment:streaming", "merchant": "Apple Services" },
+  { "pattern": "GOOGLE CLOUD", "category": "entertainment:streaming", "merchant": "Google Cloud" },
   {
     "pattern": "GOOGLE STORAGE",
     "category": "entertainment:streaming",

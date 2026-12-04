@@ -7,6 +7,8 @@ export interface InputProps extends JSX.HTMLAttributes<HTMLInputElement> {
   value?: any;
   required?: boolean;
   step?: string | number;
+  min?: string | number;
+  max?: string | number;
   autoComplete?: string;
   autoFocus?: boolean;
   onInput?: (e: any) => void;

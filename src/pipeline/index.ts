@@ -1,7 +1,8 @@
 import { toIsoDate } from '@/lib/dates';
+import { fastHash } from '@/lib/hash';
 import type { Account, Rule, Statement, Txn } from '@/types/models';
 import { categoriseTxn } from './categorise/categoriser';
-import { assignDeterministicTxnIds } from './dedup/dedup';
+import { assignDeterministicTxnIds, computeStatementId } from './dedup/dedup';
 import { detectBankTemplate } from './detect/detector';
 import type { ExtractedDoc } from './extract/types';
 import { parseGenericStatement } from './parse/generic-parser';
@@ -13,6 +14,7 @@ export interface ProcessedStatementResult {
   account: Account;
   statement: Statement;
   txns: Txn[];
+  matchedExistingTransferIds: string[];
 }
 
 export async function processExtractedDoc(
@@ -20,10 +22,9 @@ export async function processExtractedDoc(
   activeRules: Rule[],
   existingTxns: Txn[] = [],
 ): Promise<ProcessedStatementResult> {
-  const statementId = `stmt-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-
   // Check for scanned / raster image PDF with zero extractable text (spec §5.6 NO_TEXT)
   if (doc.pages > 0 && doc.items.length === 0) {
+    const scannedId = `stmt-scanned-${fastHash(doc.meta?.filenameHint || 'scanned-pdf')}`;
     return {
       account: {
         id: 'scanned-document-XXXX',
@@ -32,7 +33,7 @@ export async function processExtractedDoc(
         last4: 'XXXX',
       },
       statement: {
-        id: statementId,
+        id: scannedId,
         accountId: 'scanned-document-XXXX',
         periodStart: toIsoDate('2024-01-01')!,
         periodEnd: toIsoDate('2024-12-31')!,
@@ -50,9 +51,10 @@ export async function processExtractedDoc(
           version: '1.0',
           layoutFingerprint: 'scanned-no-text',
         },
-        importedAt: Date.now(),
+        importedAt: 0,
       },
       txns: [],
+      matchedExistingTransferIds: [],
     };
   }
 
@@ -63,6 +65,14 @@ export async function processExtractedDoc(
     : parseGenericStatement(doc);
 
   const accountId = parseResult.statement.accountId;
+
+  // Compute deterministic statement ID (pure: no Math.random() or Date.now())
+  const statementId = await computeStatementId({
+    accountId,
+    periodStart: parseResult.statement.periodStart,
+    periodEnd: parseResult.statement.periodEnd,
+    parserId: parseResult.statement.parser.id,
+  });
 
   // 2. Assign deterministic IDs
   const rawTxnInputs = parseResult.txns.map((t) => ({
@@ -80,6 +90,8 @@ export async function processExtractedDoc(
     return {
       ...t,
       merchant: cat.merchant,
+      channel: cat.channel,
+      ref: t.ref || cat.ref,
       category: cat.category,
       categoryRuleId: cat.categoryRuleId,
       categorySource: cat.categorySource,
@@ -96,7 +108,7 @@ export async function processExtractedDoc(
   // Combine parser issues and validation issues
   const allIssues = [...parseResult.issues, ...validation.issues];
 
-  // 5. Transfer detection (cross-account)
+  // 5. Transfer detection (cross-account — symmetrically tracks both new and existing legs)
   const allTxnsForTransfers = [...existingTxns, ...categorisedTxns];
   const transferMatches = detectTransfers(allTxnsForTransfers);
   const transferTxnIds = new Set<string>();
@@ -107,7 +119,16 @@ export async function processExtractedDoc(
     }
   }
 
-  // Apply transfer flags and transfer category if matched
+  const newIds = new Set(categorisedTxns.map((t) => t.id));
+  const matchedExistingTransferIds: string[] = [];
+
+  for (const id of transferTxnIds) {
+    if (!newIds.has(id)) {
+      matchedExistingTransferIds.push(id);
+    }
+  }
+
+  // Apply transfer flags and transfer category if matched on newly parsed txns
   for (const t of categorisedTxns) {
     if (transferTxnIds.has(t.id)) {
       if (!t.flags.includes('transfer')) t.flags.push('transfer');
@@ -122,7 +143,7 @@ export async function processExtractedDoc(
     accountId,
     verification: validation.verification,
     issues: allIssues,
-    importedAt: Date.now(),
+    importedAt: 0,
   };
 
   const account: Account = {
@@ -136,5 +157,6 @@ export async function processExtractedDoc(
     account,
     statement,
     txns: categorisedTxns,
+    matchedExistingTransferIds,
   };
 }

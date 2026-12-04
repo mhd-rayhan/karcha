@@ -1,0 +1,14 @@
+YES BANK LIMITED - Statement of Account
+Account Holder: SAMPLE USER
+Savings Account No: 000030009012
+IFSC: YESB0000105
+Customer ID: 30045678
+Opening Balance,"25,000.00"
+Closing Balance,"48,400.00"
+
+Transaction Date,Value Date,Description,Cheque No / Ref No,Withdrawals,Deposits,Running Balance
+03-Nov-2025,03-Nov-2025,NEFT/FREELANCE PAYOUT/SAMPLE STUDIO,402733000001,,32000.00,57000.00
+06-Nov-2025,06-Nov-2025,UPI/AIRTEL/airtel@okhdfcbank/Broadband,402733000002,1178.82,,55821.18
+11-Nov-2025,11-Nov-2025,UPI/BIGBASKET/bigbasket@icici/Pantry,402733000003,2421.18,,53400.00
+19-Nov-2025,19-Nov-2025,ATM CASH WDL/BENGALURU/001234,402733000004,5000.00,,48400.00
+End of Statement

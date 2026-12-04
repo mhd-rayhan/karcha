@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
@@ -15,13 +15,25 @@ function getBankPasswordTip(filename: string): string {
   if (f.includes('icici')) {
     return 'ICICI Bank: Usually lowercase first 4 letters of name + DDMM of birth, or 12-digit account number.';
   }
+  if (f.includes('sbicard') || (f.includes('sbi') && f.includes('card'))) {
+    return 'SBI Card: Usually first 4 letters of your name in uppercase + DDMM of birth, or DDMMYYYY + last 4 card digits.';
+  }
   if (f.includes('sbi')) {
     return 'SBI: Usually your 11-digit account number, or Date of Birth (DDMM) + last 5 digits of mobile.';
   }
   if (f.includes('axis')) {
     return 'Axis Bank: Usually your Customer ID, or first 4 letters of name + last 4 digits of card.';
   }
-  return 'Common bank formats: Customer ID, PAN in uppercase, or Date of Birth in DDMMYYYY format.';
+  if (f.includes('idfc')) {
+    return 'IDFC FIRST Bank: Typically your 10-digit Customer ID or Date of Birth (DDMMYYYY).';
+  }
+  if (f.includes('indusind')) {
+    return 'IndusInd Bank: Typically your Customer ID or first 4 letters of name + DDMM of birth.';
+  }
+  if (f.includes('yes')) {
+    return 'Yes Bank: Typically your Customer ID or Date of Birth in DDMMYYYY format.';
+  }
+  return 'Common Indian bank formats: Customer ID, PAN in uppercase, or Date of Birth in DDMMYYYY format.';
 }
 
 export function PasswordDialog() {
@@ -29,6 +41,10 @@ export function PasswordDialog() {
   const { submitPassword, cancelPassword } = useFileImport();
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(true);
+
+  useEffect(() => {
+    setPassword('');
+  }, [prompt?.fileId, prompt?.isRetry]);
 
   if (!prompt) return null;
 
@@ -45,18 +61,18 @@ export function PasswordDialog() {
     <Modal
       isOpen={Boolean(prompt)}
       onClose={cancelPassword}
-      title="Enter Statement Password"
-      description={`This document is password protected: ${prompt.filename}`}
+      title="Unlock Statement PDF"
+      description={`Password-protected document: ${prompt.filename}`}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {prompt.isRetry && (
-          <div className="rounded-md bg-destructive/10 p-3 text-xs text-destructive">
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
             Incorrect password. Please verify and try again.
           </div>
         )}
 
-        <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-foreground/90">
-          <span className="font-semibold text-primary mr-1.5">💡 Bank Hint:</span>
+        <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs text-foreground leading-relaxed">
+          <span className="font-semibold mr-1.5">Bank Hint:</span>
           {bankTip}
         </div>
 
@@ -68,34 +84,34 @@ export function PasswordDialog() {
             id="stmt-password"
             type="password"
             autoComplete="off"
-            placeholder="Enter password..."
+            placeholder="Enter PDF password"
             value={password}
             onInput={(e: any) => setPassword(e.target.value)}
             autoFocus
           />
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-2">
           <input
             id="remember-batch"
             type="checkbox"
             checked={remember}
             onChange={(e: any) => setRemember(e.target.checked)}
-            className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
+            className="h-4 w-4 rounded border-border text-accent focus:ring-ring"
           />
           <label
             htmlFor="remember-batch"
             className="text-xs text-muted-foreground select-none cursor-pointer"
           >
-            Use this password for remaining files in this batch (held in memory only)
+            Reuse for remaining files in this batch (held in memory only)
           </label>
         </div>
 
-        <div className="flex justify-end space-x-2 pt-2">
+        <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" size="sm" onClick={cancelPassword}>
             Cancel File
           </Button>
-          <Button variant="primary" size="sm" type="submit">
+          <Button variant="primary" size="sm" type="submit" disabled={!password}>
             Unlock & Parse
           </Button>
         </div>

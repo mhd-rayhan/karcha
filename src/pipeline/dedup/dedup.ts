@@ -16,6 +16,13 @@ export interface RawTxnInput {
   };
 }
 
+export interface MergeTransactionsResult {
+  merged: Txn[];
+  addedCount: number;
+  dedupedCount: number;
+  preservedManualEdits: number;
+}
+
 /**
  * Computes deterministic 16-hex dedup key for a transaction tuple with occurrence count k.
  */
@@ -24,6 +31,21 @@ export async function computeTxnId(input: RawTxnInput, occurrenceIndex: number):
   const tuple = `${input.accountId}|${input.date}|${input.amount}|${normNarration}|${input.ref || ''}|${occurrenceIndex}`;
   const fullHash = await sha256Hex(tuple);
   return fullHash.substring(0, 16);
+}
+
+/**
+ * Computes deterministic statement ID from canonical account, period, and parser identity.
+ * Ensures re-importing the same statement resolves to the same ID with zero randomness.
+ */
+export async function computeStatementId(input: {
+  accountId: string;
+  periodStart: string;
+  periodEnd: string;
+  parserId: string;
+}): Promise<string> {
+  const key = `${input.accountId}|${input.periodStart}|${input.periodEnd}|${input.parserId}`;
+  const hash = await sha256Hex(key);
+  return `stmt-${hash.substring(0, 12)}`;
 }
 
 /**
@@ -49,18 +71,53 @@ export async function assignDeterministicTxnIds<T extends RawTxnInput>(
 }
 
 /**
- * Deduplicates new transactions against existing store transactions.
- * Preserves existing user edits/categorisations when matching an existing ID.
+ * Deduplicates new transactions against existing store transactions while tracking merge metrics.
+ * Preserves existing user edits, manual categorisations, and flags when matching an existing ID.
  */
-export function mergeTransactions(existingTxns: Txn[], newTxns: Txn[]): Txn[] {
+export function mergeTransactionsWithStats(
+  existingTxns: Txn[],
+  newTxns: Txn[],
+  rebindStatementId?: string,
+): MergeTransactionsResult {
   const map = new Map<string, Txn>();
   for (const txn of existingTxns) {
     map.set(txn.id, txn);
   }
+
+  let addedCount = 0;
+  let dedupedCount = 0;
+  let preservedManualEdits = 0;
+
   for (const txn of newTxns) {
-    if (!map.has(txn.id)) {
+    const existing = map.get(txn.id);
+    if (!existing) {
       map.set(txn.id, txn);
+      addedCount++;
+    } else {
+      dedupedCount++;
+      const hasManualEdit =
+        existing.categorySource === 'manual' ||
+        existing.flags.includes('ignored') ||
+        (Boolean(existing.merchant) && existing.merchant !== txn.merchant);
+      if (hasManualEdit) {
+        preservedManualEdits++;
+      }
+
+      // Preserve user edits while rebinding statementId when merging into a canonical statement
+      if (rebindStatementId && existing.statementId !== rebindStatementId) {
+        map.set(txn.id, { ...existing, statementId: rebindStatementId });
+      }
     }
   }
-  return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+
+  const merged = Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+  return { merged, addedCount, dedupedCount, preservedManualEdits };
+}
+
+/**
+ * Deduplicates new transactions against existing store transactions.
+ * Preserves existing user edits/categorisations when matching an existing ID.
+ */
+export function mergeTransactions(existingTxns: Txn[], newTxns: Txn[]): Txn[] {
+  return mergeTransactionsWithStats(existingTxns, newTxns).merged;
 }

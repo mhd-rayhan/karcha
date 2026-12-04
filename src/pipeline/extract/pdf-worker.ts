@@ -1,5 +1,9 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { ExtractedDoc, TextItem, WorkerExtractRequest } from './types';
+
+// Configure locally bundled PDF.js worker so PDF extraction works 100% offline under strict CSP
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 // Enforce limits from spec §5.9
 const MAX_PAGES = 500;
@@ -21,8 +25,9 @@ self.onmessage = async (
       return;
     }
 
+    let loadingTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
     try {
-      const loadingTask = pdfjsLib.getDocument({
+      loadingTask = pdfjsLib.getDocument({
         data: new Uint8Array(fileData),
         password: password || undefined,
         useSystemFonts: true,
@@ -37,7 +42,7 @@ self.onmessage = async (
           isRetry: reason === 2,
         });
 
-        // Wait for password response from main thread
+        // Wait for password response from main thread (memory-only closure)
         const passwordHandler = (event: MessageEvent) => {
           if (event.data?.type === 'submit_password') {
             self.removeEventListener('message', passwordHandler);
@@ -53,29 +58,29 @@ self.onmessage = async (
 
       for (let pageNum = 1; pageNum <= numPages; pageNum++) {
         const page = await pdfDoc.getPage(pageNum);
-        const textContent = await page.getTextContent();
+        try {
+          const textContent = await page.getTextContent();
 
-        for (const item of textContent.items) {
-          if ('str' in item && item.str.trim()) {
-            const tx = item.transform; // [scaleX, skewY, skewX, scaleY, transX, transY]
-            const x0 = tx[4];
-            const y = tx[5];
-            const x1 = x0 + (item.width || 0);
+          for (const item of textContent.items) {
+            if ('str' in item && item.str.trim()) {
+              const tx = item.transform; // [scaleX, skewY, skewX, scaleY, transX, transY]
+              const x0 = tx[4];
+              const y = tx[5];
+              const x1 = x0 + (item.width || 0);
 
-            items.push({
-              text: item.str,
-              x0: Math.round(x0 * 10) / 10,
-              x1: Math.round(x1 * 10) / 10,
-              y: Math.round(y * 10) / 10,
-              page: pageNum,
-            });
+              items.push({
+                text: item.str,
+                x0: Math.round(x0 * 10) / 10,
+                x1: Math.round(x1 * 10) / 10,
+                y: Math.round(y * 10) / 10,
+                page: pageNum,
+              });
+            }
           }
+        } finally {
+          page.cleanup();
         }
-
-        page.cleanup();
       }
-
-      await loadingTask.destroy();
 
       const doc: ExtractedDoc = {
         pages: numPages,
@@ -92,6 +97,14 @@ self.onmessage = async (
         type: 'error',
         error: err?.message || 'Failed to parse PDF document.',
       });
+    } finally {
+      if (loadingTask) {
+        try {
+          await loadingTask.destroy();
+        } catch {
+          // Ignore teardown errors
+        }
+      }
     }
   }
 };

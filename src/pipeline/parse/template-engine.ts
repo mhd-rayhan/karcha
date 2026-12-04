@@ -27,6 +27,14 @@ interface ColumnBand {
   x1: number;
 }
 
+const DEFAULT_NOISE_PATTERNS = [
+  /^Page\s+\d+\s*(?:of|\/)\s*\d+/i,
+  /^This is a computer[- ]generated/i,
+  /^Registered Office\s*:/i,
+  /^Continued\s+(?:on|from)\s+(?:next|previous)\s+page/i,
+  /^[-=_*]{10,}$/,
+];
+
 export function parseWithTemplate(doc: ExtractedDoc, template: BankTemplate): ParseResult {
   const issues: Issue[] = [];
 
@@ -43,7 +51,9 @@ export function parseWithTemplate(doc: ExtractedDoc, template: BankTemplate): Pa
   for (const [page, lines] of linesByPage.entries()) {
     for (let i = 0; i < lines.length; i++) {
       const bands = matchHeaderLine(lines[i], template);
-      if (bands.length >= minRequiredBands) {
+      const hasDateBand = bands.some((b) => b.type === 'date' || b.type === 'valueDate');
+      const hasNarrBand = bands.some((b) => b.type === 'narration');
+      if (bands.length >= minRequiredBands && hasDateBand && hasNarrBand) {
         columnBands = bands;
         headerLineIndex = i;
         headerPage = page;
@@ -79,29 +89,52 @@ export function parseWithTemplate(doc: ExtractedDoc, template: BankTemplate): Pa
 
   // 3. Extract statement metadata (account number, period, opening/closing)
   const metadata = extractMetadata(doc, template);
+  const inferredDefaultYear =
+    metadata.periodEnd && metadata.periodEnd !== '2024-12-31'
+      ? Number.parseInt(metadata.periodEnd.slice(0, 4), 10)
+      : undefined;
 
   // 4. Extract rows
   const rawTxns: RawParsedTxn[] = [];
   let currentTxn: RawParsedTxn | null = null;
+  let stopped = false;
 
   for (const [page, lines] of linesByPage.entries()) {
+    if (stopped) break;
     const startIndex = page === headerPage ? headerLineIndex + 1 : 0;
 
     for (let l = startIndex; l < lines.length; l++) {
       const line = lines[l];
       const lineText = line.items.map((it) => it.text).join(' ');
+      const trimmedLine = lineText.trim();
 
       // Stop condition (e.g. Legends, End of Statement footer, Account Summary)
       if (
-        template.rows.stopLines?.some((pat) => new RegExp(pat, 'i').test(lineText.trim())) ||
-        /(?:End of Statement|Account Summary|STATEMENT SUMMARY\s*:-)/i.test(lineText.trim())
+        template.rows.stopLines?.some((pat) => new RegExp(pat, 'i').test(trimmedLine)) ||
+        /(?:End of Statement|Account Summary|STATEMENT SUMMARY\s*:-)/i.test(trimmedLine)
       ) {
+        stopped = true;
         break;
       }
 
-      // Ignore patterns (e.g. Page X of Y, intermediate subtotals)
-      if (template.rows.ignoreLines?.some((pat) => new RegExp(pat, 'i').test(lineText))) {
+      // Ignore patterns (e.g. Page X of Y, intermediate subtotals, disclaimers)
+      if (
+        DEFAULT_NOISE_PATTERNS.some((rx) => rx.test(trimmedLine)) ||
+        template.rows.ignoreLines?.some((pat) => new RegExp(pat, 'i').test(lineText))
+      ) {
         continue;
+      }
+
+      // Skip repeated column headers on subsequent pages of multi-page PDF statements
+      if (page > headerPage) {
+        const repeatedHeaderBands = matchHeaderLine(line, template);
+        const hasDateHeader = repeatedHeaderBands.some(
+          (b) => b.type === 'date' || b.type === 'valueDate',
+        );
+        const hasNarrHeader = repeatedHeaderBands.some((b) => b.type === 'narration');
+        if (repeatedHeaderBands.length >= minRequiredBands && hasDateHeader && hasNarrHeader) {
+          continue;
+        }
       }
 
       // Check if line starts a new row by parsing date from the date column band
@@ -111,16 +144,16 @@ export function parseWithTemplate(doc: ExtractedDoc, template: BankTemplate): Pa
         .map((it) => it.text)
         .join(' ')
         .trim();
-      let parsedDate = parseDate(dateCandidate);
+      let parsedDate = parseDate(dateCandidate, inferredDefaultYear);
 
       // Robustness fallback: if band check missed slightly, check first item of line
       if (!parsedDate && line.items.length > 0) {
-        const firstItemDate = parseDate(line.items[0].text.trim());
+        const firstItemDate = parseDate(line.items[0].text.trim(), inferredDefaultYear);
         if (firstItemDate) {
           parsedDate = firstItemDate;
         } else if (line.items.length > 1) {
           const firstTwo = `${line.items[0].text} ${line.items[1].text}`.trim();
-          parsedDate = parseDate(firstTwo);
+          parsedDate = parseDate(firstTwo, inferredDefaultYear);
         }
       }
 
@@ -186,7 +219,7 @@ export function parseWithTemplate(doc: ExtractedDoc, template: BankTemplate): Pa
           .map((it) => it.text)
           .join(' ')
           .trim();
-        const parsedValueDate = parseDate(valueDateCandidate);
+        const parsedValueDate = parseDate(valueDateCandidate, inferredDefaultYear);
 
         const debitBand = getBand(columnBands, 'debit');
         const creditBand = getBand(columnBands, 'credit');
@@ -246,8 +279,8 @@ export function parseWithTemplate(doc: ExtractedDoc, template: BankTemplate): Pa
           }
         } else if (template.amounts.style === 'drcr-suffix') {
           const raw = amountText || debitText || creditText;
-          if (/CR/i.test(raw)) amountPaise = Math.abs(toPaise(raw)) as Paise;
-          else if (/DR/i.test(raw)) amountPaise = -Math.abs(toPaise(raw)) as Paise;
+          if (/CR\b|\s+C\.?$/i.test(raw)) amountPaise = Math.abs(toPaise(raw)) as Paise;
+          else if (/DR\b|\s+D\.?$/i.test(raw)) amountPaise = -Math.abs(toPaise(raw)) as Paise;
           else {
             const p = toPaise(raw);
             amountPaise = template.product === 'card' ? (-Math.abs(p) as Paise) : p;
@@ -310,19 +343,19 @@ export function parseWithTemplate(doc: ExtractedDoc, template: BankTemplate): Pa
     }
   }
 
-  // Derived Opening / Closing balances if omitted from explicit summary
+  // Derived Opening / Closing balances if omitted from explicit summary (chronology-aware)
   let finalOpening = metadata.opening;
   let finalClosing = metadata.closing;
-  if (finalOpening === undefined && rawTxns.length > 0) {
-    const firstTxn = rawTxns[0];
-    if (firstTxn.balanceAfter !== undefined) {
-      finalOpening = (firstTxn.balanceAfter - firstTxn.amount) as Paise;
+  if (rawTxns.length > 0) {
+    const isDescending = rawTxns.length > 1 && rawTxns[0].date > rawTxns[rawTxns.length - 1].date;
+    const earliestTxn = isDescending ? rawTxns[rawTxns.length - 1] : rawTxns[0];
+    const latestTxn = isDescending ? rawTxns[0] : rawTxns[rawTxns.length - 1];
+
+    if (finalOpening === undefined && earliestTxn.balanceAfter !== undefined) {
+      finalOpening = (earliestTxn.balanceAfter - earliestTxn.amount) as Paise;
     }
-  }
-  if (finalClosing === undefined && rawTxns.length > 0) {
-    const lastTxn = rawTxns[rawTxns.length - 1];
-    if (lastTxn.balanceAfter !== undefined) {
-      finalClosing = lastTxn.balanceAfter;
+    if (finalClosing === undefined && latestTxn.balanceAfter !== undefined) {
+      finalClosing = latestTxn.balanceAfter;
     }
   }
 
@@ -387,6 +420,8 @@ function groupLines(items: TextItem[]): Map<number, Line[]> {
 }
 
 function matchesHeader(cellText: string, synonym: string): boolean {
+  // Metadata key-value pairs (e.g. "Payment Due Date: 15/01/2026") or numeric values are never column headers
+  if (/\d/.test(cellText) || /:.+\S/.test(cellText)) return false;
   const normText = cellText
     .toLowerCase()
     .replace(/[^a-z0-9]/g, ' ')
@@ -513,9 +548,10 @@ function extractMetadata(doc: ExtractedDoc, template: BankTemplate) {
     }
   }
 
-  // Extract Opening / Closing balances
+  // Extract Opening / Closing balances & printed totals
   let opening: Paise | undefined;
   let closing: Paise | undefined;
+  let printedTotals: { moneyIn?: Paise; moneyOut?: Paise } | undefined;
 
   // Pattern A: HDFC Statement Summary Block:
   // "Opening Balance Debits Credits Closing Bal <open> <deb> <cred> <close>"
@@ -525,6 +561,10 @@ function extractMetadata(doc: ExtractedDoc, template: BankTemplate) {
   if (hdfcSummary) {
     opening = toPaise(hdfcSummary[1]);
     closing = toPaise(hdfcSummary[4]);
+    printedTotals = {
+      moneyOut: toPaise(hdfcSummary[2]),
+      moneyIn: toPaise(hdfcSummary[3]),
+    };
   }
 
   // Pattern B: Kotak PDF Account Summary:
@@ -551,13 +591,15 @@ function extractMetadata(doc: ExtractedDoc, template: BankTemplate) {
   // Pattern D: Standard key-value pairs
   if (opening === undefined) {
     const openMatch = fullText.match(
-      /(?:Opening Balance|B\/F|Balance B\/F|Prev Balance)[:\s]*([0-9,.]+)/i,
+      /(?:Opening Balance|B\/F|Balance B\/F|Prev Balance)[:\s]*(?:INR|Rs\.?|₹)?\s*([0-9,.]+)/i,
     );
     if (openMatch) opening = toPaise(openMatch[1]);
   }
 
   if (closing === undefined) {
-    const closeMatch = fullText.match(/(?:Closing Balance|Total Balance|C\/F)[:\s]*([0-9,.]+)/i);
+    const closeMatch = fullText.match(
+      /(?:Closing Balance|Total Balance|C\/F)[:\s]*(?:INR|Rs\.?|₹)?\s*([0-9,.]+)/i,
+    );
     if (closeMatch) closing = toPaise(closeMatch[1]);
   }
 
@@ -570,6 +612,6 @@ function extractMetadata(doc: ExtractedDoc, template: BankTemplate) {
     periodEnd,
     opening,
     closing,
-    printedTotals: undefined,
+    printedTotals,
   };
 }

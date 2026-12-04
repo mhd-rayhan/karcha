@@ -1,0 +1,6 @@
+{
+  "summary": "Comprehensive repository review and hardening plan for Kharcha covering extraction/parser bug fixes (offline PDF worker, TSV/quoted CSV, Excel serial dates, multi-page headers), deterministic pure pipeline with idempotent duplicate statement merging, store/persistence/transfer/analytics fixes, 3 additional Indian bank templates, local JSON workspace and rules backup/restore, and full automated test coverage while strictly preserving the exact existing UI style.",
+  "updatedAt": "2026-12-04T06:01:33.991420911Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

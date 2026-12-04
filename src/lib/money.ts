@@ -6,13 +6,24 @@ import type { Paise } from '@/types/brands';
  */
 export function toPaise(rupees: number | string): Paise {
   if (typeof rupees === 'string') {
-    // Clean currency symbols, commas, spaces
-    const cleaned = rupees.replace(/[₹,\s]/g, '').trim();
+    const trimmed = rupees.trim();
+    if (!trimmed) return 0 as Paise;
+    const isParenNegative = /^\(.*\)$/.test(trimmed);
+    // Clean currency symbols, INR/Rs prefixes, Dr/Cr suffixes, commas, spaces, parentheses
+    const cleaned = trimmed
+      .replace(/[()]/g, '')
+      .replace(/^(?:INR|Rs\.?|₹)\s*/i, '')
+      .replace(/\s*(?:CR|DR)\.?$/i, '')
+      .replace(/\s+[CD]\.?$/i, '')
+      .replace(/[₹,\s]/g, '')
+      .trim();
     if (!cleaned) return 0 as Paise;
     const num = Number.parseFloat(cleaned);
     if (Number.isNaN(num)) return 0 as Paise;
-    return Math.round(num * 100) as Paise;
+    const signed = isParenNegative ? -Math.abs(num) : num;
+    return Math.round(signed * 100) as Paise;
   }
+  if (!Number.isFinite(rupees)) return 0 as Paise;
   return Math.round(rupees * 100) as Paise;
 }
 

@@ -1,0 +1,13 @@
+SBI CARD - Credit Card Statement
+Cardholder Name: SAMPLE USER
+Card Number: XXXX XXXX XXXX 4512
+Payment Due Date: 25 Nov 2025
+Total Amount Due,"8,694.00"
+Credit Limit,"2,50,000.00"
+
+Date,Transaction Details,Amount (in Rs.)
+02 Nov 25,SWIGGY INSTAMART BENGALURU,845.00 D
+05 Nov 25,NETFLIX COM MUMBAI,649.00 D
+10 Nov 25,CRED PAYMENT RECEIVED THANK YOU,12000.00 C
+14 Nov 25,INDIGO AIRLINES GURUGRAM,7200.00 D
+End of Statement
