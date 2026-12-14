@@ -13,7 +13,7 @@
     "pii:check": "node scripts/check-pii.mjs"
   },
   "dependencies": {
-    "@preact/signals": "^2.0.1",
+    "@preact/signals": "^2.12.0",
     "@tanstack/react-virtual": "^3.11.5",
     "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.1.0",
